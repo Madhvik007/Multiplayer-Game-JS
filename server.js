@@ -5,6 +5,7 @@ const server = http.createServer(app);
 const { Server } = require("socket.io");
 const io = new Server(server);
 const path = require('path');
+const fs = require('fs');
 
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -19,36 +20,67 @@ const PLAYER_SIZE = { width: 32, height: 32 };
 const LEVEL_WIDTH = 800;
 const LEVEL_HEIGHT = 600;
 
+// Load Levels
+const levels = [];
+const levelsDir = path.join(__dirname, 'levels');
+if (fs.existsSync(levelsDir)) {
+    fs.readdirSync(levelsDir).forEach(file => {
+        if (file.endsWith('.js')) {
+            levels.push(require(path.join(levelsDir, file)));
+        }
+    });
+    levels.sort((a, b) => a.id - b.id);
+}
+
 // Game State
 let players = {};
-const platforms = [
-    { x: 0, y: 550, width: 800, height: 50 }, // Ground
-    { x: 200, y: 400, width: 200, height: 20 }, // Platform 1
-    { x: 500, y: 300, width: 200, height: 20 }  // Platform 2
-];
-const goal = { x: 700, y: 250, width: 50, height: 50 };
+let currentLevelIndex = -1; // -1 = Lobby
+let currentLevel = null;
+let levelTimer = 0;
+let gameActive = false;
 
 io.on('connection', (socket) => {
     console.log('a user connected:', socket.id);
 
-    // Initialize player
+    // Initialize player (Lobby State)
     players[socket.id] = {
         id: socket.id,
-        x: 50 + Math.random() * 100,
-        y: 400,
-        vx: 0,
-        vy: 0,
+        name: "Player " + socket.id.substr(0, 4),
+        x: 0, y: 0, vx: 0, vy: 0,
         color: '#' + Math.floor(Math.random() * 16777215).toString(16),
         inputs: { left: false, right: false, jump: false },
-        isGrounded: false
+        isGrounded: false,
+        isReady: false,
+        isDead: false
     };
 
     // Send initial state
-    socket.emit('init', { id: socket.id, players, platforms, goal });
+    socket.emit('init', {
+        id: socket.id,
+        players,
+        currentLevelIndex,
+        currentLevel,
+        levelsCount: levels.length
+    });
+
+    socket.on('join', (name) => {
+        if (players[socket.id]) {
+            players[socket.id].name = name.substring(0, 12) || "Player";
+            io.emit('playerUpdate', players);
+        }
+    });
+
+    socket.on('ready', () => {
+        if (players[socket.id]) {
+            players[socket.id].isReady = !players[socket.id].isReady;
+            io.emit('playerUpdate', players);
+            checkStartGame();
+        }
+    });
 
     // Handle input
     socket.on('input', (inputs) => {
-        if (players[socket.id]) {
+        if (players[socket.id] && !players[socket.id].isDead) {
             players[socket.id].inputs = inputs;
         }
     });
@@ -56,28 +88,152 @@ io.on('connection', (socket) => {
     socket.on('disconnect', () => {
         console.log('user disconnected:', socket.id);
         delete players[socket.id];
+        io.emit('playerUpdate', players);
+        // If game is active and no players, reset?
+        if (Object.keys(players).length === 0) {
+            resetToLobby();
+        }
     });
 
     socket.on('restart', () => {
-        resetGame();
-        io.emit('restart'); // Notify clients to maybe show an effect or just rely on state update
+        if (gameActive) {
+            resetLevel();
+            io.emit('restart');
+        }
     });
 });
 
-function resetGame() {
-    for (const id in players) {
-        players[id].x = 50 + Math.random() * 100;
-        players[id].y = 400;
-        players[id].vx = 0;
-        players[id].vy = 0;
-        players[id].isGrounded = false;
+function checkStartGame() {
+    const playerIds = Object.keys(players);
+    if (playerIds.length < 1) return; // Need at least 1 player (dev mode)
+
+    const allReady = playerIds.every(id => players[id].isReady);
+    if (allReady && currentLevelIndex === -1) {
+        startGame();
     }
+}
+
+function startGame() {
+    currentLevelIndex = 0;
+    loadLevel(currentLevelIndex);
+    gameActive = true;
+    io.emit('gameStart', { currentLevelIndex, currentLevel });
+}
+
+function loadLevel(index) {
+    if (index >= levels.length) {
+        // Game Won
+        io.emit('gameComplete');
+        setTimeout(resetToLobby, 5000);
+        return;
+    }
+
+    currentLevelIndex = index;
+    // Deep copy level data to avoid mutating original
+    currentLevel = JSON.parse(JSON.stringify(levels[index]));
+
+    // Initialize Timer
+    levelTimer = currentLevel.timer ? currentLevel.timer : -1;
+
+    // Reset Players
+    for (const id in players) {
+        respawnPlayer(players[id]);
+    }
+
+    io.emit('levelChange', currentLevel);
+}
+
+function respawnPlayer(player) {
+    if (!currentLevel) return;
+    player.x = currentLevel.spawn.x + Math.random() * 50;
+    player.y = currentLevel.spawn.y;
+    player.vx = 0;
+    player.vy = 0;
+    player.isGrounded = false;
+    player.isDead = false;
+}
+
+function resetLevel() {
+    if (!currentLevel) return;
+    // Reset interactive objects
+    const originalLevel = levels[currentLevelIndex];
+    currentLevel.buttons = JSON.parse(JSON.stringify(originalLevel.buttons || []));
+    currentLevel.doors = JSON.parse(JSON.stringify(originalLevel.doors || []));
+    levelTimer = currentLevel.timer ? currentLevel.timer : -1;
+
+    for (const id in players) {
+        respawnPlayer(players[id]);
+    }
+}
+
+function resetToLobby() {
+    currentLevelIndex = -1;
+    currentLevel = null;
+    gameActive = false;
+    for (const id in players) {
+        players[id].isReady = false;
+        players[id].isDead = false;
+    }
+    io.emit('lobbyReset', players);
 }
 
 // Physics Loop
 setInterval(() => {
+    if (!gameActive || !currentLevel) return;
+
+    // Timer Logic
+    if (levelTimer > 0) {
+        levelTimer -= 1 / TICK_RATE;
+        if (levelTimer <= 0) {
+            resetLevel();
+            io.emit('restart'); // Time's up!
+            return;
+        }
+    }
+
+    // Update Buttons
+    if (currentLevel.buttons) {
+        currentLevel.buttons.forEach(btn => {
+            let pressed = false;
+            for (const id in players) {
+                const p = players[id];
+                if (!p.isDead && checkCollision(p, btn)) {
+                    pressed = true;
+                    break;
+                }
+            }
+            btn.pressed = pressed;
+        });
+    }
+
+    // Update Doors
+    if (currentLevel.doors) {
+        currentLevel.doors.forEach(door => {
+            let triggered = false;
+            if (door.triggerIds) {
+                const activeTriggers = door.triggerIds.filter(tid => {
+                    const btn = currentLevel.buttons.find(b => b.id === tid);
+                    return btn && btn.pressed;
+                });
+
+                if (door.reqAll) {
+                    triggered = activeTriggers.length === door.triggerIds.length;
+                } else {
+                    triggered = activeTriggers.length > 0;
+                }
+            }
+
+            if (door.invert) {
+                door.open = !triggered;
+            } else {
+                door.open = triggered;
+            }
+        });
+    }
+
     for (const id in players) {
         const player = players[id];
+        if (player.isDead) continue;
 
         // Apply Gravity
         player.vy += GRAVITY;
@@ -100,14 +256,35 @@ setInterval(() => {
         // Collision Detection
         player.isGrounded = false;
 
-        // Keep within bounds
+        // Keep within bounds (Death if fall out)
+        if (player.y > LEVEL_HEIGHT + 100) {
+            player.isDead = true;
+            if (currentLevel.name === "Chaos") {
+                resetLevel();
+                io.emit('restart');
+                return;
+            } else {
+                respawnPlayer(player);
+            }
+        }
         if (player.x < 0) player.x = 0;
         if (player.x + PLAYER_SIZE.width > LEVEL_WIDTH) player.x = LEVEL_WIDTH - PLAYER_SIZE.width;
 
         // Platform Collisions
-        for (const platform of platforms) {
+        for (const platform of currentLevel.platforms) {
             if (checkCollision(player, platform)) {
                 resolveCollision(player, platform);
+            }
+        }
+
+        // Door Collisions (Only if NOT open/passable)
+        if (currentLevel.doors) {
+            for (const door of currentLevel.doors) {
+                if (!door.open) { // Closed = Solid
+                    if (checkCollision(player, door)) {
+                        resolveCollision(player, door);
+                    }
+                }
             }
         }
 
@@ -115,6 +292,8 @@ setInterval(() => {
         for (const otherId in players) {
             if (id !== otherId) {
                 const otherPlayer = players[otherId];
+                if (otherPlayer.isDead) continue;
+
                 // Simple check: if player is falling onto other player
                 if (checkCollision(player, { ...otherPlayer, ...PLAYER_SIZE }) && player.vy > 0 && player.y < otherPlayer.y) {
                     player.y = otherPlayer.y - PLAYER_SIZE.height;
@@ -131,13 +310,17 @@ setInterval(() => {
     if (playerIds.length === 0) allPlayersInGoal = false;
 
     for (const id of playerIds) {
-        if (!checkCollision(players[id], goal)) {
+        if (players[id].isDead || !checkCollision(players[id], currentLevel.goal)) {
             allPlayersInGoal = false;
             break;
         }
     }
 
-    io.emit('state', { players, allPlayersInGoal });
+    if (allPlayersInGoal) {
+        loadLevel(currentLevelIndex + 1);
+    }
+
+    io.emit('state', { players, currentLevel, levelTimer });
 
 }, 1000 / TICK_RATE);
 

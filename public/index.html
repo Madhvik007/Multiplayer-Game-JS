@@ -15,15 +15,103 @@
             height: 100vh;
             color: white;
             font-family: sans-serif;
+            flex-direction: column;
         }
         #game-container {
             box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            display: none;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #lobby-screen, #login-screen {
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border-radius: 10px;
+            text-align: center;
+            pointer-events: auto;
+            margin-top: 100px;
+        }
+        input {
+            padding: 10px;
+            font-size: 16px;
+            margin-bottom: 10px;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+        }
+        button.ready {
+            background: #2196F3;
+        }
+        button.not-ready {
+            background: #f44336;
+        }
+        #player-list {
+            list-style: none;
+            padding: 0;
+        }
+        #player-list li {
+            margin: 5px 0;
+            font-size: 18px;
+        }
+        .ready-status {
+            color: #0f0;
+            font-weight: bold;
+        }
+        #timer {
+            font-size: 24px;
+            color: #ff0;
+            margin-top: 10px;
+            display: none;
+            pointer-events: auto;
+        }
+        #level-name {
+            font-size: 20px;
+            margin-top: 5px;
+            display: none;
+            pointer-events: auto;
         }
     </style>
 </head>
 <body>
+    <div id="login-screen">
+        <h1>Enter Name</h1>
+        <input type="text" id="username" placeholder="Your Name" maxlength="12">
+        <br>
+        <button id="join-btn">Join Game</button>
+    </div>
+
+    <div id="lobby-screen" style="display: none;">
+        <h1>Lobby</h1>
+        <ul id="player-list"></ul>
+        <button id="ready-btn" class="ready">Ready Up</button>
+        <p>Waiting for all players to be ready...</p>
+    </div>
+
+    <div id="ui-layer">
+        <div id="level-name"></div>
+        <div id="timer"></div>
+    </div>
+
     <div id="game-container"></div>
-    <button id="restart-btn" style="position: absolute; top: 10px; right: 10px; padding: 10px; background: #f00; color: white; border: none; cursor: pointer;">Restart Level</button>
+    
+    <!-- Restart button hidden by default, shown in game -->
+    <button id="restart-btn" style="position: absolute; top: 10px; right: 10px; padding: 10px; background: #f00; color: white; border: none; cursor: pointer; display: none;">Restart Level</button>
+
     <script src="/socket.io/socket.io.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
     <script src="game.js"></script>
