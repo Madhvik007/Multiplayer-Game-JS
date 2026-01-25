@@ -33,6 +33,33 @@ const timerDiv = document.getElementById('timer');
 const levelNameDiv = document.getElementById('level-name');
 const restartBtn = document.getElementById('restart-btn');
 
+// Mobile Controls
+const btnLeft = document.getElementById('btn-left');
+const btnRight = document.getElementById('btn-right');
+const btnJump = document.getElementById('btn-jump');
+
+let mobileInputs = {
+    left: false,
+    right: false,
+    jump: false
+};
+
+const addTouchEvents = (btn, key) => {
+    const start = (e) => { e.preventDefault(); mobileInputs[key] = true; };
+    const end = (e) => { e.preventDefault(); mobileInputs[key] = false; };
+    btn.addEventListener('mousedown', start);
+    btn.addEventListener('touchstart', start);
+    btn.addEventListener('mouseup', end);
+    btn.addEventListener('touchend', end);
+    btn.addEventListener('mouseleave', end);
+};
+
+if (btnLeft && btnRight && btnJump) {
+    addTouchEvents(btnLeft, 'left');
+    addTouchEvents(btnRight, 'right');
+    addTouchEvents(btnJump, 'jump');
+}
+
 // Login Logic
 joinBtn.addEventListener('click', () => {
     const name = usernameInput.value;
@@ -148,9 +175,9 @@ function update() {
 
     // 1. Send Input
     const inputs = {
-        left: cursors.left.isDown || this.wasd.left.isDown,
-        right: cursors.right.isDown || this.wasd.right.isDown,
-        jump: cursors.up.isDown || cursors.space.isDown || this.wasd.up.isDown
+        left: cursors.left.isDown || this.wasd.left.isDown || mobileInputs.left,
+        right: cursors.right.isDown || this.wasd.right.isDown || mobileInputs.right,
+        jump: cursors.up.isDown || cursors.space.isDown || this.wasd.up.isDown || mobileInputs.jump
     };
     socket.emit('input', inputs);
 

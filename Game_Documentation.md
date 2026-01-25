@@ -5,10 +5,22 @@
 **Genre:** 2D Cooperative Puzzle Platformer
 **Platform:** Web Browser
 **Players:** 2-8 Simultaneous Players
-
 This project is a real-time multiplayer game where players must work together to solve puzzles and reach the goal. It emphasizes cooperation over competition, with mechanics designed to force player interaction.
 
-## 2. Gameplay Mechanics
+## 2. Controls
+
+### Desktop
+- **Move Left:** A or Left Arrow
+- **Move Right:** D or Right Arrow
+- **Jump:** W, Up Arrow, or Space
+
+### Mobile
+- **Move Left:** On-screen Left Arrow Button
+- **Move Right:** On-screen Right Arrow Button
+- **Jump:** On-screen Up Arrow Button
+- *Note: Mobile controls appear automatically on screens narrower than 800px.*
+
+## 3. Gameplay Mechanics
 
 ### Core Movement
 - **Run:** Left/Right movement using Arrow Keys or WASD.
@@ -30,7 +42,7 @@ This project is a real-time multiplayer game where players must work together to
   - **Bridges:** Appear/disappear based on switch state.
   - **Logic:** Can require one or ALL connected buttons to be pressed.
 
-## 3. Level Design
+## 4. Level Design
 
 ### Level 1: Trust
 - **Theme:** Introduction to cooperation.
@@ -57,7 +69,7 @@ This project is a real-time multiplayer game where players must work together to
 - **Layout:** Combines buttons, doors, and platforming.
 - **Puzzle:** Requires coordination of all learned mechanics.
 
-## 4. Technical Architecture
+## 5. Technical Architecture
 
 ### Tech Stack
 - **Server:** Node.js
@@ -76,7 +88,7 @@ This project is a real-time multiplayer game where players must work together to
 3. **Broadcast:** Server sends `{ players, currentLevel, timer }` to all Clients.
 4. **Render:** Client clears canvas and draws the new state.
 
-## 5. Installation & Setup
+## 6. Installation & Setup
 
 ### Prerequisites
 - Node.js (v14+ recommended)

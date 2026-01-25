@@ -109,6 +109,62 @@
 
     <div id="game-container"></div>
     
+    <div id="mobile-controls">
+        <div class="control-group left">
+            <button id="btn-left" class="control-btn">←</button>
+            <button id="btn-right" class="control-btn">→</button>
+        </div>
+        <div class="control-group right">
+            <button id="btn-jump" class="control-btn">↑</button>
+        </div>
+    </div>
+
+    <style>
+        #mobile-controls {
+            position: absolute;
+            bottom: 20px;
+            left: 0;
+            width: 100%;
+            display: none; /* Hidden by default, shown via media query or JS */
+            justify-content: space-between;
+            padding: 0 20px;
+            box-sizing: border-box;
+            pointer-events: none; /* Let clicks pass through empty space */
+        }
+        
+        @media (max-width: 800px) {
+            #mobile-controls {
+                display: flex;
+            }
+        }
+
+        .control-group {
+            pointer-events: auto;
+            display: flex;
+            gap: 10px;
+        }
+
+        .control-btn {
+            width: 60px;
+            height: 60px;
+            background: rgba(255, 255, 255, 0.2);
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            color: white;
+            font-size: 24px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+
+        .control-btn:active {
+            background: rgba(255, 255, 255, 0.5);
+        }
+    </style>
+    
     <!-- Restart button hidden by default, shown in game -->
     <button id="restart-btn" style="position: absolute; top: 10px; right: 10px; padding: 10px; background: #f00; color: white; border: none; cursor: pointer; display: none;">Restart Level</button>
 
