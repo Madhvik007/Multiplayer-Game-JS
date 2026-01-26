@@ -4,23 +4,32 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Multiplayer Co-op Platformer</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
-        body {
+        * {
             margin: 0;
             padding: 0;
-            background-color: #222;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
             display: flex;
             justify-content: center;
             align-items: center;
-            height: 100vh;
+            min-height: 100vh;
             color: white;
-            font-family: sans-serif;
             flex-direction: column;
         }
+
         #game-container {
-            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            box-shadow: 0 10px 40px rgba(0,0,0,0.5);
             display: none;
+            border-radius: 8px;
+            overflow: hidden;
         }
+
         #ui-layer {
             position: absolute;
             top: 0;
@@ -32,79 +41,405 @@
             flex-direction: column;
             align-items: center;
         }
-        #lobby-screen, #login-screen {
-            background: rgba(0,0,0,0.8);
-            padding: 20px;
-            border-radius: 10px;
+
+        #lobby-screen, #login-screen, #custom-room-screen {
+            background: rgba(0, 0, 0, 0.85);
+            backdrop-filter: blur(10px);
+            padding: 30px 40px;
+            border-radius: 16px;
             text-align: center;
             pointer-events: auto;
-            margin-top: 100px;
+            margin-top: 80px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            min-width: 320px;
         }
-        input {
-            padding: 10px;
+
+        h1 {
+            font-size: 24px;
+            font-weight: 700;
+            margin-bottom: 20px;
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        input[type="text"] {
+            padding: 12px 16px;
             font-size: 16px;
-            margin-bottom: 10px;
+            font-family: inherit;
+            margin-bottom: 15px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.1);
+            color: white;
+            width: 100%;
         }
+
+        input[type="text"]::placeholder {
+            color: rgba(255, 255, 255, 0.4);
+        }
+
+        input[type="text"]:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
         button {
-            padding: 10px 20px;
-            font-size: 16px;
+            padding: 12px 24px;
+            font-size: 15px;
+            font-family: inherit;
+            font-weight: 500;
             cursor: pointer;
-            background: #4CAF50;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
             color: white;
             border: none;
-            border-radius: 5px;
+            border-radius: 8px;
+            transition: all 0.2s ease;
+            margin: 5px;
         }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 15px rgba(102, 126, 234, 0.4);
+        }
+
         button.ready {
-            background: #2196F3;
+            background: linear-gradient(135deg, #00c853 0%, #00e676 100%);
         }
+
+        button.ready:hover {
+            box-shadow: 0 4px 15px rgba(0, 200, 83, 0.4);
+        }
+
         button.not-ready {
-            background: #f44336;
+            background: linear-gradient(135deg, #ff5252 0%, #ff1744 100%);
         }
+
+        button.secondary {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        button.secondary:hover {
+            background: rgba(255, 255, 255, 0.2);
+            box-shadow: none;
+        }
+
         #player-list {
             list-style: none;
             padding: 0;
+            margin: 20px 0;
+            text-align: left;
         }
+
         #player-list li {
-            margin: 5px 0;
-            font-size: 18px;
+            margin: 8px 0;
+            font-size: 16px;
+            padding: 10px 15px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 8px;
         }
+
         .ready-status {
-            color: #0f0;
-            font-weight: bold;
+            color: #00e676;
+            font-weight: 600;
         }
+
         #timer {
-            font-size: 24px;
-            color: #ff0;
+            font-size: 32px;
+            font-weight: 700;
+            color: #ffeb3b;
+            margin-top: 15px;
+            display: none;
+            pointer-events: auto;
+            text-shadow: 0 2px 10px rgba(255, 235, 59, 0.5);
+        }
+
+        #level-name {
+            font-size: 18px;
+            font-weight: 500;
             margin-top: 10px;
             display: none;
             pointer-events: auto;
+            color: rgba(255, 255, 255, 0.8);
         }
-        #level-name {
-            font-size: 20px;
+
+        .room-code-display {
+            background: rgba(102, 126, 234, 0.2);
+            border: 2px dashed #667eea;
+            padding: 15px 25px;
+            border-radius: 12px;
+            margin: 15px 0;
+        }
+
+        .room-code-display span {
+            font-size: 32px;
+            font-weight: 700;
+            letter-spacing: 6px;
+            color: #667eea;
+        }
+
+        .room-code-display p {
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.5);
             margin-top: 5px;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin-top: 15px;
+        }
+
+        .divider {
+            display: flex;
+            align-items: center;
+            margin: 20px 0;
+            color: rgba(255, 255, 255, 0.3);
+            font-size: 12px;
+        }
+
+        .divider::before, .divider::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        .divider span {
+            padding: 0 15px;
+        }
+
+        .editor-link {
+            color: #667eea;
+            text-decoration: none;
+            font-size: 14px;
+            display: inline-block;
+            margin-top: 20px;
+            transition: color 0.2s;
+        }
+
+        .editor-link:hover {
+            color: #764ba2;
+        }
+
+        #custom-join-area {
             display: none;
+        }
+
+        #custom-join-area.visible {
+            display: block;
+            margin-top: 15px;
+        }
+
+        .status-message {
+            font-size: 14px;
+            color: rgba(255, 255, 255, 0.6);
+            margin-top: 10px;
+        }
+
+        .is-custom-badge {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 4px 10px;
+            border-radius: 20px;
+            display: inline-block;
+            margin-bottom: 10px;
+        }
+
+        #mobile-chat-toggle {
+            position: fixed;
+            top: 15px;
+            left: 15px;
+            width: 40px;
+            height: 40px;
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 50%;
+            color: white;
+            font-size: 20px;
+            display: none; /* Hidden by default */
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            z-index: 1001;
+        }
+
+        @media (max-width: 800px) {
+            #mobile-chat-toggle {
+                display: flex;
+            }
+            #chat-container {
+                width: 100%;
+                height: 50%;
+                bottom: 0;
+                right: 0;
+                border-radius: 12px 12px 0 0;
+            }
+        }
+
+        /* Chat UI */
+        #chat-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            width: 300px;
+            height: 400px;
+            background: rgba(0, 0, 0, 0.85);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            display: none; /* Hidden by default, shown in lobby/custom room */
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            z-index: 1000;
             pointer-events: auto;
+        }
+
+        #chat-header {
+            padding: 10px 15px;
+            background: rgba(255, 255, 255, 0.05);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            font-weight: 600;
+            font-size: 14px;
+            color: rgba(255, 255, 255, 0.9);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        #chat-messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .chat-message {
+            font-size: 13px;
+            line-height: 1.4;
+            word-wrap: break-word;
+        }
+
+        .chat-message .sender {
+            font-weight: 700;
+            color: #667eea;
+            margin-right: 5px;
+        }
+
+        .chat-message.system {
+            color: #ffeb3b;
+            font-style: italic;
+            font-size: 12px;
+        }
+
+        #chat-input-area {
+            padding: 10px;
+            border-top: 1px solid rgba(255, 255, 255, 0.1);
+            display: flex;
+            gap: 5px;
+        }
+
+        #chat-input {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 4px;
+            padding: 8px;
+            color: white;
+            font-size: 13px;
+            margin-bottom: 0;
+        }
+
+        #chat-input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        #chat-send-btn {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            border: none;
+            border-radius: 4px;
+            color: white;
+            padding: 0 12px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            margin: 0;
+        }
+
+        #chat-send-btn:hover {
+            opacity: 0.9;
+            transform: none;
+            box-shadow: none;
         }
     </style>
 </head>
 <body>
     <div id="login-screen">
-        <h1>Enter Name</h1>
-        <input type="text" id="username" placeholder="Your Name" maxlength="12">
+        <h1>🎮 Co-op Platformer</h1>
+        <input type="text" id="username" placeholder="Enter your name" maxlength="12">
         <br>
         <button id="join-btn">Join Game</button>
+        
+        <div class="divider"><span>or</span></div>
+        
+        <div class="button-group">
+            <button class="secondary" id="join-custom-btn">Join Custom Level</button>
+        </div>
+        
+        <div id="custom-join-area">
+            <input type="text" id="room-code-input" placeholder="Enter room code" maxlength="4" style="text-transform: uppercase; letter-spacing: 3px; text-align: center;">
+            <button id="join-room-btn">Join Room</button>
+        </div>
+        
+        <a href="/editor.html" class="editor-link">✏️ Create Your Own Level</a>
     </div>
 
     <div id="lobby-screen" style="display: none;">
         <h1>Lobby</h1>
         <ul id="player-list"></ul>
         <button id="ready-btn" class="ready">Ready Up</button>
-        <p>Waiting for all players to be ready...</p>
+        <p class="status-message">Waiting for all players to be ready...</p>
+        <button class="secondary" id="leave-lobby-btn" style="display: none;">Leave Room</button>
+    </div>
+
+    <div id="custom-room-screen" style="display: none;">
+        <span class="is-custom-badge">CUSTOM LEVEL</span>
+        <h1 id="custom-level-name">Custom Level</h1>
+        <div class="room-code-display">
+            <span id="room-code-text">XXXX</span>
+            <p>Share this code with friends!</p>
+        </div>
+        <ul id="custom-player-list"></ul>
+        <button id="custom-ready-btn" class="ready">Ready Up</button>
+        <p class="status-message">All players must ready up to start.</p>
+        <button class="secondary" id="leave-custom-btn">Leave Room</button>
     </div>
 
     <div id="ui-layer">
         <div id="level-name"></div>
         <div id="timer"></div>
+    </div>
+
+    <div id="chat-container">
+        <div id="chat-header">
+            <span>💬 Lobby Chat</span>
+        </div>
+        <div id="chat-messages"></div>
+        <div id="chat-input-area">
+            <input type="text" id="chat-input" placeholder="Type a message..." maxlength="200">
+            <button id="chat-send-btn">Send</button>
+        </div>
     </div>
 
     <div id="game-container"></div>
@@ -121,15 +456,15 @@
 
     <style>
         #mobile-controls {
-            position: absolute;
+            position: fixed;
             bottom: 20px;
             left: 0;
             width: 100%;
-            display: none; /* Hidden by default, shown via media query or JS */
+            display: none;
             justify-content: space-between;
             padding: 0 20px;
             box-sizing: border-box;
-            pointer-events: none; /* Let clicks pass through empty space */
+            pointer-events: none;
         }
         
         @media (max-width: 800px) {
@@ -145,28 +480,30 @@
         }
 
         .control-btn {
-            width: 60px;
-            height: 60px;
-            background: rgba(255, 255, 255, 0.2);
-            border: 2px solid rgba(255, 255, 255, 0.5);
+            width: 65px;
+            height: 65px;
+            background: rgba(255, 255, 255, 0.15);
+            border: 2px solid rgba(255, 255, 255, 0.3);
             border-radius: 50%;
             color: white;
-            font-size: 24px;
+            font-size: 26px;
             display: flex;
             justify-content: center;
             align-items: center;
             user-select: none;
             -webkit-user-select: none;
             touch-action: manipulation;
+            backdrop-filter: blur(5px);
         }
 
         .control-btn:active {
-            background: rgba(255, 255, 255, 0.5);
+            background: rgba(255, 255, 255, 0.4);
+            transform: scale(0.95);
         }
     </style>
     
-    <!-- Restart button hidden by default, shown in game -->
-    <button id="restart-btn" style="position: absolute; top: 10px; right: 10px; padding: 10px; background: #f00; color: white; border: none; cursor: pointer; display: none;">Restart Level</button>
+    <button id="mobile-chat-toggle">💬</button>
+    <button id="restart-btn" style="position: fixed; top: 15px; right: 15px; padding: 10px 18px; background: linear-gradient(135deg, #ff5252, #ff1744); color: white; border: none; border-radius: 8px; cursor: pointer; display: none; font-family: inherit; font-weight: 500;">Restart Level</button>
 
     <script src="/socket.io/socket.io.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>

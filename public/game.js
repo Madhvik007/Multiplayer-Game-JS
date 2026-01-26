@@ -20,18 +20,37 @@ let currentLevel = null;
 let cursors;
 let myId = null;
 let isGameActive = false;
+let isCustomRoom = false;
+let currentRoomCode = null;
 
 // UI Elements
 const loginScreen = document.getElementById('login-screen');
 const lobbyScreen = document.getElementById('lobby-screen');
+const customRoomScreen = document.getElementById('custom-room-screen');
 const gameContainer = document.getElementById('game-container');
 const playerList = document.getElementById('player-list');
+const customPlayerList = document.getElementById('custom-player-list');
 const readyBtn = document.getElementById('ready-btn');
+const customReadyBtn = document.getElementById('custom-ready-btn');
 const joinBtn = document.getElementById('join-btn');
 const usernameInput = document.getElementById('username');
 const timerDiv = document.getElementById('timer');
 const levelNameDiv = document.getElementById('level-name');
 const restartBtn = document.getElementById('restart-btn');
+const joinCustomBtn = document.getElementById('join-custom-btn');
+const roomCodeInput = document.getElementById('room-code-input');
+const joinRoomBtn = document.getElementById('join-room-btn');
+const customJoinArea = document.getElementById('custom-join-area');
+const leaveCustomBtn = document.getElementById('leave-custom-btn');
+const leaveLobbyBtn = document.getElementById('leave-lobby-btn');
+const roomCodeText = document.getElementById('room-code-text');
+const customLevelName = document.getElementById('custom-level-name');
+
+// Chat Elements
+const chatContainer = document.getElementById('chat-container');
+const chatMessages = document.getElementById('chat-messages');
+const chatInput = document.getElementById('chat-input');
+const chatSendBtn = document.getElementById('chat-send-btn');
 
 // Mobile Controls
 const btnLeft = document.getElementById('btn-left');
@@ -60,24 +79,292 @@ if (btnLeft && btnRight && btnJump) {
     addTouchEvents(btnJump, 'jump');
 }
 
-// Login Logic
+// ========== Login & Lobby Logic ==========
+
 joinBtn.addEventListener('click', () => {
-    const name = usernameInput.value;
+    const name = usernameInput.value.trim();
     if (name) {
         socket.emit('join', name);
         loginScreen.style.display = 'none';
         lobbyScreen.style.display = 'block';
+        chatContainer.style.display = 'flex';
     }
 });
 
-// Ready Logic
+usernameInput.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') joinBtn.click();
+});
+
+joinCustomBtn.addEventListener('click', () => {
+    customJoinArea.classList.toggle('visible');
+});
+
+joinRoomBtn.addEventListener('click', () => {
+    const code = roomCodeInput.value.trim().toUpperCase();
+    const name = usernameInput.value.trim() || 'Player';
+    if (code.length === 4) {
+        socket.emit('join', name);
+        socket.emit('joinCustomRoom', code);
+    }
+});
+
+roomCodeInput.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') joinRoomBtn.click();
+});
+
 readyBtn.addEventListener('click', () => {
+    socket.emit('ready');
+});
+
+customReadyBtn.addEventListener('click', () => {
     socket.emit('ready');
 });
 
 restartBtn.addEventListener('click', () => {
     socket.emit('restart');
 });
+
+leaveCustomBtn.addEventListener('click', () => {
+    socket.emit('leaveCustomRoom');
+});
+
+if (leaveLobbyBtn) {
+    leaveLobbyBtn.addEventListener('click', () => {
+        socket.emit('leaveCustomRoom');
+    });
+}
+
+// ========== Socket Setup ==========
+
+socket.on('connect', () => {
+    myId = socket.id;
+    console.log('Socket connected:', socket.id);
+});
+
+socket.on('init', (data) => {
+    console.log('Init event received:', data);
+    players = data.players;
+    updateLobbyUI();
+
+    // Check if we should test a level from editor
+    checkTestLevel();
+});
+
+socket.on('playerUpdate', (updatedPlayers) => {
+    players = updatedPlayers;
+    if (isCustomRoom) {
+        updateCustomRoomUI();
+    } else {
+        updateLobbyUI();
+    }
+});
+
+socket.on('gameStart', (data) => {
+    hideAllScreens();
+    gameContainer.style.display = 'block';
+    timerDiv.style.display = 'block';
+    levelNameDiv.style.display = 'block';
+    restartBtn.style.display = 'block';
+
+    currentLevel = data.currentLevel;
+    isGameActive = true;
+});
+
+socket.on('levelChange', (level) => {
+    currentLevel = level;
+});
+
+socket.on('lobbyReset', (updatedPlayers) => {
+    players = updatedPlayers;
+    isGameActive = false;
+    hideAllScreens();
+
+    if (isCustomRoom) {
+        customRoomScreen.style.display = 'block';
+        chatContainer.style.display = 'flex';
+        updateCustomRoomUI();
+    } else {
+        lobbyScreen.style.display = 'block';
+        chatContainer.style.display = 'flex';
+        updateLobbyUI();
+    }
+
+    timerDiv.style.display = 'none';
+    levelNameDiv.style.display = 'none';
+    restartBtn.style.display = 'none';
+});
+
+socket.on('state', (gameState) => {
+    if (!isGameActive) return;
+    players = gameState.players;
+    currentLevel = gameState.currentLevel;
+
+    if (gameState.levelTimer > 0) {
+        timerDiv.innerText = Math.ceil(gameState.levelTimer);
+    } else {
+        timerDiv.innerText = "";
+    }
+
+    if (currentLevel) {
+        levelNameDiv.innerText = currentLevel.name;
+    }
+});
+
+socket.on('gameComplete', () => {
+    levelNameDiv.innerText = "🎉 GAME COMPLETE! 🎉";
+    timerDiv.innerText = "";
+});
+
+// ========== Custom Room Events ==========
+
+socket.on('customRoomCreated', (data) => {
+    console.log('Received customRoomCreated:', data);
+    isCustomRoom = true;
+    currentRoomCode = data.roomCode;
+    players = data.players;
+
+    hideAllScreens();
+    customRoomScreen.style.display = 'block';
+    chatContainer.style.display = 'flex';
+
+    console.log('Setting room code text to:', data.roomCode);
+    console.log('roomCodeText element:', roomCodeText);
+
+    if (roomCodeText) {
+        roomCodeText.textContent = data.roomCode;
+    } else {
+        console.error('roomCodeText element not found!');
+    }
+
+    customLevelName.textContent = data.levelData.name || 'Custom Level';
+    updateCustomRoomUI();
+});
+
+socket.on('customRoomJoined', (data) => {
+    isCustomRoom = true;
+    currentRoomCode = data.roomCode;
+    players = data.players;
+
+    hideAllScreens();
+    customRoomScreen.style.display = 'block';
+    chatContainer.style.display = 'flex';
+    roomCodeText.textContent = data.roomCode;
+    customLevelName.textContent = data.levelData.name || 'Custom Level';
+    updateCustomRoomUI();
+});
+
+socket.on('customRoomError', (data) => {
+    alert('Error: ' + data.message);
+});
+
+socket.on('returnedToMain', (data) => {
+    isCustomRoom = false;
+    currentRoomCode = null;
+    players = data.players;
+
+    hideAllScreens();
+    lobbyScreen.style.display = 'block';
+    chatContainer.style.display = 'flex';
+    updateLobbyUI();
+});
+
+socket.on('customLevelComplete', () => {
+    levelNameDiv.innerText = "✨ Level Complete! ✨";
+    timerDiv.innerText = "";
+});
+
+socket.on('hostChanged', (data) => {
+    // Host changed notification
+    console.log('New host:', data.hostId);
+});
+
+// ========== Chat Logic ==========
+
+function addChatMessage(sender, text, isSystem = false) {
+    const msgDiv = document.createElement('div');
+    msgDiv.className = 'chat-message' + (isSystem ? ' system' : '');
+
+    if (isSystem) {
+        msgDiv.innerText = text;
+    } else {
+        msgDiv.innerHTML = `<span class="sender">${sender}:</span>${text.replace(/</g, "&lt;").replace(/>/g, "&gt;")}`;
+    }
+
+    chatMessages.appendChild(msgDiv);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+chatSendBtn.addEventListener('click', () => {
+    const text = chatInput.value.trim();
+    if (text) {
+        socket.emit('chatMessage', text);
+        chatInput.value = '';
+    }
+});
+
+chatInput.addEventListener('keypress', (e) => {
+    if (e.key === 'Enter') chatSendBtn.click();
+});
+
+// Prevent game inputs when typing in chat
+chatInput.addEventListener('focus', () => {
+    // Disable game input processing if needed, or just rely on focus
+    // For Phaser, we might need to disable keyboard capture
+    game.input.keyboard.enabled = false;
+});
+
+chatInput.addEventListener('blur', () => {
+    game.input.keyboard.enabled = true;
+});
+
+socket.on('chatMessage', (data) => {
+    addChatMessage(data.senderName, data.text);
+
+    // In-game chat bubble
+    if (isGameActive && players[data.senderId]) {
+        const player = players[data.senderId];
+        // We need to access the Phaser scene to add text
+        // Dispatch a custom event or use a global reference if needed
+        // Since 'game' is global, we can try to access the active scene
+        const scene = game.scene.scenes[0];
+        if (scene && scene.showChatBubble) {
+            scene.showChatBubble(data.senderId, data.text);
+        }
+    }
+});
+
+// Mobile Chat Toggle
+const mobileChatToggle = document.getElementById('mobile-chat-toggle');
+if (mobileChatToggle) {
+    mobileChatToggle.addEventListener('click', () => {
+        if (chatContainer.style.display === 'none' || chatContainer.style.display === '') {
+            chatContainer.style.display = 'flex';
+        } else {
+            chatContainer.style.display = 'none';
+        }
+    });
+}
+
+// Toggle chat with Enter key during game
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && isGameActive) {
+        if (document.activeElement === chatInput) {
+            // If already focused, send message (handled by other listener) or blur
+            // Let the other listener handle send. If empty, maybe blur?
+            if (chatInput.value === '') {
+                chatInput.blur();
+                chatContainer.style.display = 'none'; // Hide on close if desired, or keep open
+            }
+        } else {
+            // Open chat
+            chatContainer.style.display = 'flex';
+            chatInput.focus();
+            e.preventDefault(); // Prevent other actions
+        }
+    }
+});
+
+// ========== Phaser Setup ==========
 
 function preload() {
     // No assets
@@ -86,64 +373,7 @@ function preload() {
 function create() {
     const self = this;
     this.graphics = this.add.graphics();
-    this.textObjects = {}; // Store text objects for names
-
-    socket.on('connect', () => {
-        myId = socket.id;
-    });
-
-    socket.on('init', (data) => {
-        players = data.players;
-        updateLobbyUI();
-    });
-
-    socket.on('playerUpdate', (updatedPlayers) => {
-        players = updatedPlayers;
-        updateLobbyUI();
-    });
-
-    socket.on('gameStart', (data) => {
-        lobbyScreen.style.display = 'none';
-        gameContainer.style.display = 'block';
-        timerDiv.style.display = 'block';
-        levelNameDiv.style.display = 'block';
-        restartBtn.style.display = 'block';
-
-        currentLevel = data.currentLevel;
-        isGameActive = true;
-    });
-
-    socket.on('levelChange', (level) => {
-        currentLevel = level;
-    });
-
-    socket.on('lobbyReset', (updatedPlayers) => {
-        players = updatedPlayers;
-        isGameActive = false;
-        gameContainer.style.display = 'none';
-        timerDiv.style.display = 'none';
-        levelNameDiv.style.display = 'none';
-        restartBtn.style.display = 'none';
-        lobbyScreen.style.display = 'block';
-        updateLobbyUI();
-    });
-
-    socket.on('state', (gameState) => {
-        if (!isGameActive) return;
-        players = gameState.players;
-        currentLevel = gameState.currentLevel;
-
-        // Update Timer UI
-        if (gameState.levelTimer > 0) {
-            timerDiv.innerText = Math.ceil(gameState.levelTimer);
-        } else {
-            timerDiv.innerText = "";
-        }
-
-        if (currentLevel) {
-            levelNameDiv.innerText = currentLevel.name;
-        }
-    });
+    this.textObjects = {};
 
     cursors = this.input.keyboard.createCursorKeys();
     this.wasd = this.input.keyboard.addKeys({
@@ -152,6 +382,47 @@ function create() {
         down: Phaser.Input.Keyboard.KeyCodes.S,
         right: Phaser.Input.Keyboard.KeyCodes.D
     });
+
+    this.chatBubbles = {};
+}
+
+Phaser.Scene.prototype.showChatBubble = function (playerId, text) {
+    if (this.chatBubbles[playerId]) {
+        this.chatBubbles[playerId].destroy();
+    }
+
+    const bubble = this.add.container(0, 0);
+    const bg = this.add.graphics();
+    const msg = this.add.text(0, 0, text, {
+        fontSize: '12px',
+        fill: '#000',
+        backgroundColor: '#fff',
+        padding: { x: 5, y: 3 },
+        wordWrap: { width: 150 }
+    });
+    msg.setOrigin(0.5, 1);
+
+    bg.fillStyle(0xffffff, 1);
+    bg.fillRoundedRect(-msg.width / 2 - 2, -msg.height - 2, msg.width + 4, msg.height + 4, 4);
+
+    bubble.add([bg, msg]);
+    this.chatBubbles[playerId] = bubble;
+
+    // Auto destroy
+    this.time.delayedCall(4000, () => {
+        if (this.chatBubbles[playerId] === bubble) {
+            bubble.destroy();
+            delete this.chatBubbles[playerId];
+        }
+    });
+};
+
+function hideAllScreens() {
+    loginScreen.style.display = 'none';
+    lobbyScreen.style.display = 'none';
+    customRoomScreen.style.display = 'none';
+    gameContainer.style.display = 'none';
+    chatContainer.style.display = 'none';
 }
 
 function updateLobbyUI() {
@@ -159,8 +430,7 @@ function updateLobbyUI() {
     for (const id in players) {
         const p = players[id];
         const li = document.createElement('li');
-        li.innerText = `${p.name} ${p.isReady ? '(READY)' : ''}`;
-        if (p.isReady) li.classList.add('ready-status');
+        li.innerHTML = `<span style="display:inline-block;width:12px;height:12px;background:${p.color};border-radius:50%;margin-right:8px;"></span>${p.name} ${p.isReady ? '<span class="ready-status">(READY)</span>' : ''}`;
         playerList.appendChild(li);
 
         if (id === myId) {
@@ -170,10 +440,61 @@ function updateLobbyUI() {
     }
 }
 
+function updateCustomRoomUI() {
+    customPlayerList.innerHTML = '';
+    for (const id in players) {
+        const p = players[id];
+        const li = document.createElement('li');
+        li.innerHTML = `<span style="display:inline-block;width:12px;height:12px;background:${p.color};border-radius:50%;margin-right:8px;"></span>${p.name} ${p.isReady ? '<span class="ready-status">(READY)</span>' : ''}`;
+        customPlayerList.appendChild(li);
+
+        if (id === myId) {
+            customReadyBtn.innerText = p.isReady ? "Unready" : "Ready Up";
+            customReadyBtn.className = p.isReady ? "not-ready" : "ready";
+        }
+    }
+}
+
+// ========== Test Level from Editor ==========
+
+function checkTestLevel() {
+    const urlParams = new URLSearchParams(window.location.search);
+    const isTest = urlParams.get('testLevel') === 'true';
+    const isHost = urlParams.get('hostLevel') === 'true';
+
+    console.log('checkTestLevel called - isTest:', isTest, 'isHost:', isHost);
+
+    if (isTest || isHost) {
+        const levelJson = localStorage.getItem('customLevel');
+        console.log('Retrieved level from localStorage:', levelJson ? 'Found' : 'Not found');
+        if (levelJson) {
+            try {
+                const levelData = JSON.parse(levelJson);
+                console.log('Parsed level data:', levelData.name);
+                // Auto-join with a name and create custom room
+                const name = isHost ? 'Host' : 'Tester';
+                console.log('Emitting join and createCustomRoom...');
+                socket.emit('join', name);
+                socket.emit('createCustomRoom', levelData);
+                localStorage.removeItem('customLevel');
+                // Clear URL param
+                window.history.replaceState({}, document.title, '/');
+                // Hide login screen immediately
+                loginScreen.style.display = 'none';
+                console.log('Login screen hidden, waiting for customRoomCreated event...');
+            } catch (e) {
+                console.error('Failed to load level:', e);
+            }
+        }
+    }
+}
+
+// ========== Game Loop ==========
+
 function update() {
     if (!isGameActive || !currentLevel) return;
 
-    // 1. Send Input
+    // Send Input
     const inputs = {
         left: cursors.left.isDown || this.wasd.left.isDown || mobileInputs.left,
         right: cursors.right.isDown || this.wasd.right.isDown || mobileInputs.right,
@@ -181,7 +502,7 @@ function update() {
     };
     socket.emit('input', inputs);
 
-    // 2. Render
+    // Render
     this.graphics.clear();
 
     // Draw Platforms
@@ -203,10 +524,9 @@ function update() {
     if (currentLevel.doors) {
         for (const door of currentLevel.doors) {
             if (!door.open) {
-                this.graphics.fillStyle(0xaaaaaa); // Closed door color
+                this.graphics.fillStyle(0xaaaaaa);
                 this.graphics.fillRect(door.x, door.y, door.width, door.height);
             } else {
-                // Open door (maybe draw outline?)
                 this.graphics.lineStyle(2, 0xaaaaaa);
                 this.graphics.strokeRect(door.x, door.y, door.width, door.height);
             }
@@ -219,18 +539,6 @@ function update() {
         this.graphics.fillRect(currentLevel.goal.x, currentLevel.goal.y, currentLevel.goal.width, currentLevel.goal.height);
     }
 
-    // Draw Players
-    // First remove old text objects that are no longer needed
-    // (Optimization: Reuse text objects, but for MVP just recreate or simple management)
-    // Actually, let's just draw text using graphics or Phaser Text. 
-    // Since `update` runs every frame, creating new Text objects is bad.
-    // We'll manage a pool or just update existing ones.
-
-    // Simple approach: Clear all text and redraw (inefficient but works for small player count)
-    // Better: We need to manage `this.textObjects` map.
-
-    const activeIds = Object.keys(players);
-
     // Remove disconnected players' text
     for (const id in this.textObjects) {
         if (!players[id] || players[id].isDead) {
@@ -239,6 +547,7 @@ function update() {
         }
     }
 
+    // Draw Players
     for (const id in players) {
         const p = players[id];
         if (p.isDead) continue;
@@ -254,5 +563,10 @@ function update() {
         }
         this.textObjects[id].setPosition(p.x + 16, p.y - 5);
         this.textObjects[id].setText(p.name);
+
+        // Update Chat Bubble Position
+        if (this.chatBubbles && this.chatBubbles[id]) {
+            this.chatBubbles[id].setPosition(p.x + 16, p.y - 25);
+        }
     }
 }

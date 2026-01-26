@@ -7,7 +7,14 @@ const io = new Server(server);
 const path = require('path');
 const fs = require('fs');
 
+// Disable caching for development
+app.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    next();
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.json());
 
 const PORT = process.env.PORT || 3000;
 
@@ -20,7 +27,7 @@ const PLAYER_SIZE = { width: 32, height: 32 };
 const LEVEL_WIDTH = 800;
 const LEVEL_HEIGHT = 600;
 
-// Load Levels
+// Load Built-in Levels
 const levels = [];
 const levelsDir = path.join(__dirname, 'levels');
 if (fs.existsSync(levelsDir)) {
@@ -32,161 +39,446 @@ if (fs.existsSync(levelsDir)) {
     levels.sort((a, b) => a.id - b.id);
 }
 
-// Game State
-let players = {};
-let currentLevelIndex = -1; // -1 = Lobby
-let currentLevel = null;
-let levelTimer = 0;
-let gameActive = false;
+// ============================================
+// Room-based Game State Management
+// ============================================
+
+// Main lobby/game state (original behavior)
+const mainRoom = {
+    id: 'main',
+    players: {},
+    currentLevelIndex: -1, // -1 = Lobby
+    currentLevel: null,
+    levelTimer: 0,
+    gameActive: false,
+    isCustom: false
+};
+
+// Custom rooms for user-created levels
+const customRooms = {};
+
+// Player to room mapping
+const playerRooms = {};
+
+// Generate unique room code
+function generateRoomCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 4; i++) {
+        code += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    // Ensure uniqueness
+    if (customRooms[code]) return generateRoomCode();
+    return code;
+}
+
+// Get room by code (or main room)
+function getRoom(roomId) {
+    if (roomId === 'main') return mainRoom;
+    return customRooms[roomId];
+}
+
+// Get player's current room
+function getPlayerRoom(socketId) {
+    const roomId = playerRooms[socketId] || 'main';
+    return getRoom(roomId);
+}
+
+// ============================================
+// Socket.IO Connection Handling
+// ============================================
 
 io.on('connection', (socket) => {
     console.log('a user connected:', socket.id);
 
-    // Initialize player (Lobby State)
-    players[socket.id] = {
+    // Initialize player in main lobby
+    const player = {
         id: socket.id,
         name: "Player " + socket.id.substr(0, 4),
         x: 0, y: 0, vx: 0, vy: 0,
-        color: '#' + Math.floor(Math.random() * 16777215).toString(16),
+        color: '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0'),
         inputs: { left: false, right: false, jump: false },
         isGrounded: false,
         isReady: false,
         isDead: false
     };
 
+    mainRoom.players[socket.id] = player;
+    playerRooms[socket.id] = 'main';
+
     // Send initial state
     socket.emit('init', {
         id: socket.id,
-        players,
-        currentLevelIndex,
-        currentLevel,
-        levelsCount: levels.length
+        players: mainRoom.players,
+        currentLevelIndex: mainRoom.currentLevelIndex,
+        currentLevel: mainRoom.currentLevel,
+        levelsCount: levels.length,
+        roomId: 'main'
     });
 
+    // ========== Main Game Events ==========
+
     socket.on('join', (name) => {
-        if (players[socket.id]) {
-            players[socket.id].name = name.substring(0, 12) || "Player";
-            io.emit('playerUpdate', players);
+        const room = getPlayerRoom(socket.id);
+        if (room && room.players[socket.id]) {
+            room.players[socket.id].name = name.substring(0, 12) || "Player";
+            emitToRoom(room, 'playerUpdate', room.players);
         }
     });
 
     socket.on('ready', () => {
-        if (players[socket.id]) {
-            players[socket.id].isReady = !players[socket.id].isReady;
-            io.emit('playerUpdate', players);
-            checkStartGame();
+        const room = getPlayerRoom(socket.id);
+        if (room && room.players[socket.id]) {
+            room.players[socket.id].isReady = !room.players[socket.id].isReady;
+            emitToRoom(room, 'playerUpdate', room.players);
+            checkStartGame(room);
         }
     });
 
-    // Handle input
     socket.on('input', (inputs) => {
-        if (players[socket.id] && !players[socket.id].isDead) {
-            players[socket.id].inputs = inputs;
-        }
-    });
-
-    socket.on('disconnect', () => {
-        console.log('user disconnected:', socket.id);
-        delete players[socket.id];
-        io.emit('playerUpdate', players);
-        // If game is active and no players, reset?
-        if (Object.keys(players).length === 0) {
-            resetToLobby();
+        const room = getPlayerRoom(socket.id);
+        if (room && room.players[socket.id] && !room.players[socket.id].isDead) {
+            room.players[socket.id].inputs = inputs;
         }
     });
 
     socket.on('restart', () => {
-        if (gameActive) {
-            resetLevel();
-            io.emit('restart');
+        const room = getPlayerRoom(socket.id);
+        if (room && room.gameActive) {
+            resetLevel(room);
+            emitToRoom(room, 'restart');
+        }
+    });
+
+    socket.on('chatMessage', (message) => {
+        const room = getPlayerRoom(socket.id);
+        if (room && room.players[socket.id]) {
+            const player = room.players[socket.id];
+            // Broadcast to room
+            emitToRoom(room, 'chatMessage', {
+                senderId: socket.id,
+                senderName: player.name,
+                text: message.substring(0, 200), // Limit length
+                timestamp: Date.now()
+            });
+        }
+    });
+
+    // ========== Custom Room Events ==========
+
+    socket.on('createCustomRoom', (levelData) => {
+        // Validate level data
+        if (!levelData || !levelData.spawn || !levelData.goal || !levelData.platforms) {
+            socket.emit('customRoomError', { message: 'Invalid level data' });
+            return;
+        }
+
+        // Leave current room first
+        leaveCurrentRoom(socket);
+
+        // Create new custom room
+        const roomCode = generateRoomCode();
+        const customRoom = {
+            id: roomCode,
+            players: {},
+            currentLevelIndex: 0,
+            currentLevel: JSON.parse(JSON.stringify(levelData)),
+            originalLevel: JSON.parse(JSON.stringify(levelData)),
+            levelTimer: levelData.timer || -1,
+            gameActive: false,
+            isCustom: true,
+            hostId: socket.id
+        };
+
+        customRooms[roomCode] = customRoom;
+
+        // Add player to custom room
+        const newPlayer = { ...player };
+        newPlayer.isReady = false;
+        customRoom.players[socket.id] = newPlayer;
+        playerRooms[socket.id] = roomCode;
+
+        socket.join(roomCode);
+
+        socket.emit('customRoomCreated', {
+            roomCode,
+            levelData: customRoom.currentLevel,
+            players: customRoom.players
+        });
+
+        console.log(`Custom room created: ${roomCode} by ${socket.id}`);
+        console.log('Emitting customRoomCreated with code:', roomCode);
+    });
+
+    socket.on('joinCustomRoom', (roomCode) => {
+        const code = roomCode.toUpperCase().trim();
+        const customRoom = customRooms[code];
+
+        if (!customRoom) {
+            socket.emit('customRoomError', { message: 'Room not found' });
+            return;
+        }
+
+        if (customRoom.gameActive) {
+            socket.emit('customRoomError', { message: 'Game already in progress' });
+            return;
+        }
+
+        // Leave current room first
+        leaveCurrentRoom(socket);
+
+        // Join the custom room
+        const newPlayer = {
+            id: socket.id,
+            name: player.name,
+            x: 0, y: 0, vx: 0, vy: 0,
+            color: player.color,
+            inputs: { left: false, right: false, jump: false },
+            isGrounded: false,
+            isReady: false,
+            isDead: false
+        };
+
+        customRoom.players[socket.id] = newPlayer;
+        playerRooms[socket.id] = code;
+
+        socket.join(code);
+
+        socket.emit('customRoomJoined', {
+            roomCode: code,
+            levelData: customRoom.currentLevel,
+            players: customRoom.players,
+            hostId: customRoom.hostId
+        });
+
+        emitToRoom(customRoom, 'playerUpdate', customRoom.players);
+
+        console.log(`Player ${socket.id} joined room: ${code}`);
+    });
+
+    socket.on('leaveCustomRoom', () => {
+        leaveCurrentRoom(socket);
+
+        // Rejoin main room
+        const newPlayer = {
+            id: socket.id,
+            name: player.name,
+            x: 0, y: 0, vx: 0, vy: 0,
+            color: player.color,
+            inputs: { left: false, right: false, jump: false },
+            isGrounded: false,
+            isReady: false,
+            isDead: false
+        };
+
+        mainRoom.players[socket.id] = newPlayer;
+        playerRooms[socket.id] = 'main';
+
+        socket.emit('returnedToMain', {
+            players: mainRoom.players,
+            currentLevelIndex: mainRoom.currentLevelIndex,
+            currentLevel: mainRoom.currentLevel,
+            levelsCount: levels.length
+        });
+
+        io.emit('playerUpdate', mainRoom.players);
+    });
+
+    // ========== Disconnect ==========
+
+    socket.on('disconnect', () => {
+        console.log('user disconnected:', socket.id);
+
+        leaveCurrentRoom(socket);
+        delete playerRooms[socket.id];
+
+        // Also remove from main room if present
+        if (mainRoom.players[socket.id]) {
+            delete mainRoom.players[socket.id];
+            io.emit('playerUpdate', mainRoom.players);
+
+            if (Object.keys(mainRoom.players).length === 0) {
+                resetToLobby(mainRoom);
+            }
         }
     });
 });
 
-function checkStartGame() {
-    const playerIds = Object.keys(players);
-    if (playerIds.length < 1) return; // Need at least 1 player (dev mode)
+// ============================================
+// Helper Functions
+// ============================================
 
-    const allReady = playerIds.every(id => players[id].isReady);
-    if (allReady && currentLevelIndex === -1) {
-        startGame();
+function leaveCurrentRoom(socket) {
+    const currentRoomId = playerRooms[socket.id];
+
+    if (currentRoomId && currentRoomId !== 'main') {
+        const room = customRooms[currentRoomId];
+        if (room) {
+            delete room.players[socket.id];
+            socket.leave(currentRoomId);
+
+            // If room is empty, delete it
+            if (Object.keys(room.players).length === 0) {
+                delete customRooms[currentRoomId];
+                console.log(`Custom room deleted: ${currentRoomId}`);
+            } else {
+                // If host left, assign new host
+                if (room.hostId === socket.id) {
+                    room.hostId = Object.keys(room.players)[0];
+                    emitToRoom(room, 'hostChanged', { hostId: room.hostId });
+                }
+                emitToRoom(room, 'playerUpdate', room.players);
+            }
+        }
+    } else if (currentRoomId === 'main') {
+        delete mainRoom.players[socket.id];
     }
 }
 
-function startGame() {
-    currentLevelIndex = 0;
-    loadLevel(currentLevelIndex);
-    gameActive = true;
-    io.emit('gameStart', { currentLevelIndex, currentLevel });
+function emitToRoom(room, event, data) {
+    if (room.id === 'main') {
+        io.emit(event, data);
+    } else {
+        io.to(room.id).emit(event, data);
+    }
 }
 
-function loadLevel(index) {
+function checkStartGame(room) {
+    const playerIds = Object.keys(room.players);
+    if (playerIds.length < 1) return;
+
+    const allReady = playerIds.every(id => room.players[id].isReady);
+
+    if (allReady && !room.gameActive) {
+        if (room.isCustom) {
+            // Start custom level game
+            startCustomGame(room);
+        } else if (room.currentLevelIndex === -1) {
+            // Start main campaign
+            startGame(room);
+        }
+    }
+}
+
+function startGame(room) {
+    room.currentLevelIndex = 0;
+    loadLevel(room, room.currentLevelIndex);
+    room.gameActive = true;
+    emitToRoom(room, 'gameStart', {
+        currentLevelIndex: room.currentLevelIndex,
+        currentLevel: room.currentLevel
+    });
+}
+
+function startCustomGame(room) {
+    // Reset the custom level to original state
+    room.currentLevel = JSON.parse(JSON.stringify(room.originalLevel));
+    room.levelTimer = room.currentLevel.timer || -1;
+    room.gameActive = true;
+
+    // Reset players
+    for (const id in room.players) {
+        respawnPlayer(room.players[id], room);
+    }
+
+    emitToRoom(room, 'gameStart', {
+        currentLevelIndex: 0,
+        currentLevel: room.currentLevel,
+        isCustom: true
+    });
+}
+
+function loadLevel(room, index) {
     if (index >= levels.length) {
         // Game Won
-        io.emit('gameComplete');
-        setTimeout(resetToLobby, 5000);
+        emitToRoom(room, 'gameComplete');
+        setTimeout(() => resetToLobby(room), 5000);
         return;
     }
 
-    currentLevelIndex = index;
-    // Deep copy level data to avoid mutating original
-    currentLevel = JSON.parse(JSON.stringify(levels[index]));
+    room.currentLevelIndex = index;
+    room.currentLevel = JSON.parse(JSON.stringify(levels[index]));
+    room.levelTimer = room.currentLevel.timer ? room.currentLevel.timer : -1;
 
-    // Initialize Timer
-    levelTimer = currentLevel.timer ? currentLevel.timer : -1;
-
-    // Reset Players
-    for (const id in players) {
-        respawnPlayer(players[id]);
+    for (const id in room.players) {
+        respawnPlayer(room.players[id], room);
     }
 
-    io.emit('levelChange', currentLevel);
+    emitToRoom(room, 'levelChange', room.currentLevel);
 }
 
-function respawnPlayer(player) {
-    if (!currentLevel) return;
-    player.x = currentLevel.spawn.x + Math.random() * 50;
-    player.y = currentLevel.spawn.y;
+function respawnPlayer(player, room) {
+    if (!room.currentLevel) return;
+    player.x = room.currentLevel.spawn.x + Math.random() * 50;
+    player.y = room.currentLevel.spawn.y;
     player.vx = 0;
     player.vy = 0;
     player.isGrounded = false;
     player.isDead = false;
 }
 
-function resetLevel() {
-    if (!currentLevel) return;
-    // Reset interactive objects
-    const originalLevel = levels[currentLevelIndex];
-    currentLevel.buttons = JSON.parse(JSON.stringify(originalLevel.buttons || []));
-    currentLevel.doors = JSON.parse(JSON.stringify(originalLevel.doors || []));
-    levelTimer = currentLevel.timer ? currentLevel.timer : -1;
+function resetLevel(room) {
+    if (!room.currentLevel) return;
 
-    for (const id in players) {
-        respawnPlayer(players[id]);
+    if (room.isCustom) {
+        // Reset custom level
+        room.currentLevel = JSON.parse(JSON.stringify(room.originalLevel));
+    } else {
+        // Reset built-in level
+        const originalLevel = levels[room.currentLevelIndex];
+        room.currentLevel.buttons = JSON.parse(JSON.stringify(originalLevel.buttons || []));
+        room.currentLevel.doors = JSON.parse(JSON.stringify(originalLevel.doors || []));
+    }
+
+    room.levelTimer = room.currentLevel.timer ? room.currentLevel.timer : -1;
+
+    for (const id in room.players) {
+        respawnPlayer(room.players[id], room);
     }
 }
 
-function resetToLobby() {
-    currentLevelIndex = -1;
-    currentLevel = null;
-    gameActive = false;
-    for (const id in players) {
-        players[id].isReady = false;
-        players[id].isDead = false;
+function resetToLobby(room) {
+    room.currentLevelIndex = -1;
+    room.currentLevel = null;
+    room.gameActive = false;
+
+    for (const id in room.players) {
+        room.players[id].isReady = false;
+        room.players[id].isDead = false;
     }
-    io.emit('lobbyReset', players);
+
+    emitToRoom(room, 'lobbyReset', room.players);
 }
 
-// Physics Loop
+// ============================================
+// Physics Loop - Handles All Rooms
+// ============================================
+
 setInterval(() => {
-    if (!gameActive || !currentLevel) return;
+    // Update main room
+    if (mainRoom.gameActive && mainRoom.currentLevel) {
+        updateRoom(mainRoom);
+    }
+
+    // Update all custom rooms
+    for (const roomId in customRooms) {
+        const room = customRooms[roomId];
+        if (room.gameActive && room.currentLevel) {
+            updateRoom(room);
+        }
+    }
+}, 1000 / TICK_RATE);
+
+function updateRoom(room) {
+    const players = room.players;
+    const currentLevel = room.currentLevel;
 
     // Timer Logic
-    if (levelTimer > 0) {
-        levelTimer -= 1 / TICK_RATE;
-        if (levelTimer <= 0) {
-            resetLevel();
-            io.emit('restart'); // Time's up!
+    if (room.levelTimer > 0) {
+        room.levelTimer -= 1 / TICK_RATE;
+        if (room.levelTimer <= 0) {
+            resetLevel(room);
+            emitToRoom(room, 'restart');
             return;
         }
     }
@@ -231,6 +523,7 @@ setInterval(() => {
         });
     }
 
+    // Update Players
     for (const id in players) {
         const player = players[id];
         if (player.isDead) continue;
@@ -260,11 +553,11 @@ setInterval(() => {
         if (player.y > LEVEL_HEIGHT + 100) {
             player.isDead = true;
             if (currentLevel.name === "Chaos") {
-                resetLevel();
-                io.emit('restart');
+                resetLevel(room);
+                emitToRoom(room, 'restart');
                 return;
             } else {
-                respawnPlayer(player);
+                respawnPlayer(player, room);
             }
         }
         if (player.x < 0) player.x = 0;
@@ -280,7 +573,7 @@ setInterval(() => {
         // Door Collisions (Only if NOT open/passable)
         if (currentLevel.doors) {
             for (const door of currentLevel.doors) {
-                if (!door.open) { // Closed = Solid
+                if (!door.open) {
                     if (checkCollision(player, door)) {
                         resolveCollision(player, door);
                     }
@@ -294,7 +587,6 @@ setInterval(() => {
                 const otherPlayer = players[otherId];
                 if (otherPlayer.isDead) continue;
 
-                // Simple check: if player is falling onto other player
                 if (checkCollision(player, { ...otherPlayer, ...PLAYER_SIZE }) && player.vy > 0 && player.y < otherPlayer.y) {
                     player.y = otherPlayer.y - PLAYER_SIZE.height;
                     player.vy = 0;
@@ -317,17 +609,22 @@ setInterval(() => {
     }
 
     if (allPlayersInGoal) {
-        loadLevel(currentLevelIndex + 1);
+        if (room.isCustom) {
+            // Custom level complete - return to lobby
+            emitToRoom(room, 'customLevelComplete');
+            setTimeout(() => resetToLobby(room), 3000);
+        } else {
+            loadLevel(room, room.currentLevelIndex + 1);
+        }
     }
 
-    io.emit('state', { players, currentLevel, levelTimer });
-
-}, 1000 / TICK_RATE);
+    emitToRoom(room, 'state', { players, currentLevel, levelTimer: room.levelTimer });
+}
 
 function checkCollision(rect1, rect2) {
     const r1w = rect1.width || PLAYER_SIZE.width;
     const r1h = rect1.height || PLAYER_SIZE.height;
-    const r2w = rect2.width || PLAYER_SIZE.width; // Fallback for players
+    const r2w = rect2.width || PLAYER_SIZE.width;
     const r2h = rect2.height || PLAYER_SIZE.height;
 
     return (
@@ -339,7 +636,6 @@ function checkCollision(rect1, rect2) {
 }
 
 function resolveCollision(player, platform) {
-    // Calculate overlap
     const pRight = player.x + PLAYER_SIZE.width;
     const pBottom = player.y + PLAYER_SIZE.height;
     const platRight = platform.x + platform.width;
@@ -349,12 +645,10 @@ function resolveCollision(player, platform) {
     const overlapY = Math.min(pBottom - platform.y, platBottom - player.y);
 
     if (overlapX < overlapY) {
-        // Horizontal collision
         if (player.x < platform.x) player.x -= overlapX;
         else player.x += overlapX;
         player.vx = 0;
     } else {
-        // Vertical collision
         if (player.y < platform.y) {
             player.y -= overlapY;
             player.vy = 0;
