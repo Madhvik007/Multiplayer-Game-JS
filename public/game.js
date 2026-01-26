@@ -1,4 +1,8 @@
-const socket = io();
+const socket = io({
+    transports: ['websocket', 'polling'], // Try websocket first
+    reconnection: true,
+    reconnectionAttempts: 5
+});
 
 const config = {
     type: Phaser.AUTO,
@@ -67,7 +71,7 @@ const addTouchEvents = (btn, key) => {
     const start = (e) => { e.preventDefault(); mobileInputs[key] = true; };
     const end = (e) => { e.preventDefault(); mobileInputs[key] = false; };
     btn.addEventListener('mousedown', start);
-    btn.addEventListener('touchstart', start);
+    btn.addEventListener('touchstart', start, { passive: false });
     btn.addEventListener('mouseup', end);
     btn.addEventListener('touchend', end);
     btn.addEventListener('mouseleave', end);

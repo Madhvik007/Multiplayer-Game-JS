@@ -100,7 +100,8 @@ io.on('connection', (socket) => {
         inputs: { left: false, right: false, jump: false },
         isGrounded: false,
         isReady: false,
-        isDead: false
+        isDead: false,
+        lastActivity: Date.now()
     };
 
     mainRoom.players[socket.id] = player;
@@ -122,6 +123,7 @@ io.on('connection', (socket) => {
         const room = getPlayerRoom(socket.id);
         if (room && room.players[socket.id]) {
             room.players[socket.id].name = name.substring(0, 12) || "Player";
+            room.players[socket.id].lastActivity = Date.now();
             emitToRoom(room, 'playerUpdate', room.players);
         }
     });
@@ -130,6 +132,7 @@ io.on('connection', (socket) => {
         const room = getPlayerRoom(socket.id);
         if (room && room.players[socket.id]) {
             room.players[socket.id].isReady = !room.players[socket.id].isReady;
+            room.players[socket.id].lastActivity = Date.now();
             emitToRoom(room, 'playerUpdate', room.players);
             checkStartGame(room);
         }
@@ -139,6 +142,7 @@ io.on('connection', (socket) => {
         const room = getPlayerRoom(socket.id);
         if (room && room.players[socket.id] && !room.players[socket.id].isDead) {
             room.players[socket.id].inputs = inputs;
+            room.players[socket.id].lastActivity = Date.now();
         }
     });
 
@@ -161,6 +165,7 @@ io.on('connection', (socket) => {
                 text: message.substring(0, 200), // Limit length
                 timestamp: Date.now()
             });
+            player.lastActivity = Date.now();
         }
     });
 
@@ -468,6 +473,41 @@ setInterval(() => {
         }
     }
 }, 1000 / TICK_RATE);
+
+// ============================================
+// Inactivity Check Loop
+// ============================================
+
+const INACTIVITY_TIMEOUT = 60 * 1000; // 1 minute
+
+setInterval(() => {
+    const now = Date.now();
+
+    // Check main room
+    for (const id in mainRoom.players) {
+        const player = mainRoom.players[id];
+        if (now - player.lastActivity > INACTIVITY_TIMEOUT) {
+            console.log(`Disconnecting inactive player: ${id}`);
+            const socket = io.sockets.sockets.get(id);
+            if (socket) socket.disconnect(true);
+
+            // Cleanup is handled by disconnect event handler
+        }
+    }
+
+    // Check custom rooms
+    for (const roomId in customRooms) {
+        const room = customRooms[roomId];
+        for (const id in room.players) {
+            const player = room.players[id];
+            if (now - player.lastActivity > INACTIVITY_TIMEOUT) {
+                console.log(`Disconnecting inactive player from custom room: ${id}`);
+                const socket = io.sockets.sockets.get(id);
+                if (socket) socket.disconnect(true);
+            }
+        }
+    }
+}, 10000); // Check every 10 seconds
 
 function updateRoom(room) {
     const players = room.players;
