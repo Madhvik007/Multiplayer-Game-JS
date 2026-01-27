@@ -580,6 +580,7 @@ function updateRoom(room) {
         if (player.inputs.jump && player.isGrounded) {
             player.vy = JUMP_FORCE;
             player.isGrounded = false;
+            emitToRoom(room, 'playerJump', { playerId: id });
         }
 
         // Apply Velocity

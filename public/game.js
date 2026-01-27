@@ -223,6 +223,13 @@ socket.on('gameComplete', () => {
     timerDiv.innerText = "";
 });
 
+socket.on('playerJump', (data) => {
+    const scene = game.scene.scenes[0];
+    if (scene) {
+        scene.sound.play('jump');
+    }
+});
+
 // ========== Custom Room Events ==========
 
 socket.on('customRoomCreated', (data) => {
@@ -375,7 +382,7 @@ document.addEventListener('keydown', (e) => {
 // ========== Phaser Setup ==========
 
 function preload() {
-    // No assets
+    this.load.audio('jump', 'audio/cartoon-jump-6462.mp3');
 }
 
 function create() {
@@ -563,6 +570,60 @@ function update() {
         const color = parseInt(p.color.replace('#', '0x'));
         this.graphics.fillStyle(color);
         this.graphics.fillRect(p.x, p.y, 32, 32);
+
+        // Draw Eyes
+        // const eyeOffsetX = p.vx > 0 ? 4 : (p.vx < 0 ? -4 : 0);
+        // const eyeOffsetX = p.vx > 0 ? 4 : (p.vx < 0 ? -4 : 0);
+
+        // const eyeY = p.y + 8;
+        // Draw Eyes
+        const eyeOffsetX = p.vx > 0 ? 2 : (p.vx < 0 ? -2 : 0);
+        const eyeY = p.y + 8;
+
+        // ---- BLINK (1–2 frames every ~2 seconds)
+        const blink = Math.floor(this.time.now / 16) % 120 < 4;
+
+        // ---- EYE SQUASH when moving fast
+        const eyeHeight = Math.abs(p.vx) > 1 ? 3 : 4;
+        const eyeWidth = 4;
+
+        if (!blink) {
+            this.graphics.fillStyle(0xffffff);
+
+            // Left Eye
+            this.graphics.fillRect(
+                p.x + 8 + eyeOffsetX,
+                eyeY + 1,
+                eyeWidth,
+                eyeHeight
+            );
+
+            // Right Eye
+            this.graphics.fillRect(
+                p.x + 20 + eyeOffsetX,
+                eyeY + 1,
+                eyeWidth,
+                eyeHeight
+            );
+        }
+
+        // ---- Tiny mouth (optional but works well)
+        this.graphics.fillStyle(0x000000);
+        this.graphics.fillRect(p.x + 15, p.y + 18, 2, 1);
+
+        // Whites
+        // this.graphics.fillStyle(0xffffff);
+        // this.graphics.fillRect(p.x + 8 + eyeOffsetX, eyeY + 1, 4, 4);  // Left Eye
+        // this.graphics.fillRect(p.x + 20 + eyeOffsetX, eyeY + 1, 4, 4); // Right Eye
+
+        // this.graphics.fillRect(p.x + 15, p.y + 15, 2, 1);
+        // this.graphics.fillRect(p.x + 14, p.y + 18, 4, 1);
+
+
+        // Pupils
+        // this.graphics.fillStyle(0x000000);
+        // this.graphics.fillRect(p.x + 8 + eyeOffsetX, eyeY + 2, 4, 4); // Left Pupil
+        // this.graphics.fillRect(p.x + 20 + eyeOffsetX, eyeY + 2, 4, 4); // Right Pupil
 
         // Name Tag
         if (!this.textObjects[id]) {
